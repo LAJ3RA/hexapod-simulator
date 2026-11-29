@@ -25,6 +25,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run test:run
+      - run: npm run test:run
+      - run: g++ -std=c++17 -Wall -I firmware/hexapod_link firmware/test/protocol_test.cpp -o protocol_test && ./protocol_test
       - run: npm run build
       - uses: actions/upload-pages-artifact@v3
         with:

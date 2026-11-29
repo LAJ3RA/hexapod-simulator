@@ -12,6 +12,8 @@ import { GamepadInput } from './input/gamepad';
 import { VirtualJoystick } from './input/joystick';
 import { Overlays } from './scene/overlays';
 import { centerOfMass, convexHull, groundContacts, stabilityMargin } from './kinematics/stability';
+import { RobotLink } from './serial/robotLink';
+import { toRobotAngles } from './serial/robotAngles';
 
 const app = document.querySelector<HTMLDivElement>('#app');
 if (!app) throw new Error('#app nicht gefunden');
@@ -132,7 +134,63 @@ gui
   )
   .name('Zurück zum Start');
 
-const anglesFolder = gui.addFolder('Winkel Coxa / Femur / Tibia');
+// ---------- Verbindung zum echten Roboter ----------
+const SEND_RATE = 50; // Winkel-Nachrichten pro Sekunde
+const link = new RobotLink();
+const linkInfo = { state: link.state as string, robot: '–', enabled: false };
+
+const linkFolder = gui.addFolder('Roboter (USB)');
+const connectButton = linkFolder
+  .add(
+    {
+      toggle: async () => {
+        if (link.isConnected) {
+          await link.disconnect();
+        } else {
+          try {
+            await link.connect();
+          } catch (err) {
+            linkInfo.robot = `nicht verbunden (${(err as Error).message})`;
+          }
+        }
+        linkInfo.enabled = false;
+        enableController.updateDisplay();
+        connectButton.name(link.isConnected ? 'Trennen' : 'Verbinden …');
+      },
+    },
+    'toggle',
+  )
+  .name('Verbinden …');
+const enableController = linkFolder
+  .add(linkInfo, 'enabled')
+  .name('Servos aktiv')
+  .onChange((on: boolean) => {
+    if (!link.isConnected) {
+      linkInfo.enabled = false;
+      enableController.updateDisplay();
+      return;
+    }
+    void link.setEnabled(on);
+  });
+linkFolder.add(linkInfo, 'state').name('Verbindung').listen().disable();
+linkFolder.add(linkInfo, 'robot').name('Roboter').listen().disable();
+if (link.state === 'nicht unterstützt') {
+  connectButton.disable();
+  enableController.disable();
+  linkInfo.robot = 'nur in Chrome/Edge';
+}
+
+link.onMessage = (msg) => {
+  if (msg.type === 'pong') linkInfo.robot = `${msg.firmware} (Protokoll v${msg.version})`;
+  if (msg.type === 'status') {
+    linkInfo.robot = `#${msg.lastSeq} · ok ${msg.framesOk} · Fehler ${msg.framesBad}${msg.timeout ? ' · TIMEOUT' : ''}`;
+  }
+  if (msg.type === 'error') linkInfo.robot = `Fehler: ${msg.text}`;
+};
+
+let sendTimer = 0;
+let sending = false;
+  const anglesFolder = gui.addFolder('Winkel Coxa / Femur / Tibia');
 ROBOT.mounts.forEach((m, i) => {
   anglesFolder.add(readout.angles, i).name(`${m.id} ${m.name}`).listen().disable();
 });
@@ -235,7 +293,18 @@ renderer.setAnimationLoop(() => {
     ? `${margin >= 0 ? 'stabil' : 'KIPPT'} (${margin.toFixed(0)} mm)`
     : 'KIPPT (< 3 Füße)';
 
-  const v = engine.currentVelocity;
+    // Winkel an den echten Roboter schicken (höchstens SEND_RATE mal pro Sekunde)
+  linkInfo.state = link.state;
+  sendTimer = Math.min(sendTimer + dt, 1);
+  if (link.isConnected && !sending && sendTimer >= 1 / SEND_RATE) {
+    sendTimer = 0;
+    sending = true;
+    link
+      .sendAngles(toRobotAngles(ROBOT, results))
+      .catch(() => {})
+      .finally(() => (sending = false));
+  }
+    const v = engine.currentVelocity;
   readout.speed = engine.gaitChangePending
     ? 'Gangwechsel …'
     : `${Math.hypot(v.vx, v.vy).toFixed(0)} mm/s, ${radToDeg(v.omega).toFixed(0)}°/s`;
