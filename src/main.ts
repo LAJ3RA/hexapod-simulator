@@ -10,6 +10,8 @@ import { clamp, degToRad, radToDeg } from './kinematics/math';
 import { KeyboardInput } from './input/keyboard';
 import { GamepadInput } from './input/gamepad';
 import { VirtualJoystick } from './input/joystick';
+import { Overlays } from './scene/overlays';
+import { centerOfMass, convexHull, groundContacts, stabilityMargin } from './kinematics/stability';
 
 const app = document.querySelector<HTMLDivElement>('#app');
 if (!app) throw new Error('#app nicht gefunden');
@@ -28,25 +30,48 @@ const engine = new GaitEngine(ROBOT);
 const footMarkers = engine.feet.map(() => {
   const m = new THREE.Mesh(
     new THREE.CircleGeometry(10, 24),
-    new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.6 }),
+    new THREE.MeshBasicMaterial({
+      color: 0x22c55e,
+      transparent: true,
+      opacity: 0.6,
+    }),
   );
   scene.add(m);
   return m;
 });
+
+const overlays = new Overlays(scene, ROBOT.mounts.length);
 
 // ---------- Bedienung ----------
 // Fahrbefehl aus den Schiebereglern (−1..1); Tastatur, Gamepad und Joystick kommen dazu
 const command = { forward: 0, sideways: 0, turn: 0 };
 const gaitChoice = { gait: engine.gait as GaitName };
 // Zusätzliche Körperhaltung relativ zur laufenden Basis (Grad / mm)
-const posture = { x: 0, y: 0, z: ROBOT.stance.bodyHeight, roll: 0, pitch: 0, yaw: 0 };
-const readout = { status: '', speed: '', gamepad: 'nicht verbunden', angles: ROBOT.mounts.map(() => '') };
+const posture = {
+  x: 0,
+  y: 0,
+  z: ROBOT.stance.bodyHeight,
+  roll: 0,
+  pitch: 0,
+  yaw: 0,
+};
+const readout = {
+  status: '',
+  speed: '',
+  gamepad: 'nicht verbunden',
+  stability: '',
+  angles: ROBOT.mounts.map(() => ''),
+};
 
 const gui = new GUI({ title: ROBOT.name });
 
 const driveFolder = gui.addFolder('Fahren');
 const gaitController = driveFolder
-  .add(gaitChoice, 'gait', { Tripod: 'tripod', Ripple: 'ripple', Wave: 'wave' } satisfies Record<string, GaitName>)
+  .add(gaitChoice, 'gait', {
+    Tripod: 'tripod',
+    Ripple: 'ripple',
+    Wave: 'wave',
+  } satisfies Record<string, GaitName>)
   .name('Gangart')
   .onChange((g: GaitName) => engine.requestGait(g));
 
@@ -86,12 +111,20 @@ bodyFolder.add(posture, 'pitch', -20, 20, 0.5).name('Nick (°)');
 bodyFolder.add(posture, 'yaw', -20, 20, 0.5).name('Gier (°)');
 bodyFolder.close();
 
+const viewFolder = gui.addFolder('Anzeige');
+viewFolder.add(overlays.trails, 'visible').name('Fußbahnen');
+viewFolder.add(overlays.support, 'visible').name('Stützpolygon');
+viewFolder.add(overlays.com, 'visible').name('Schwerpunkt');
+viewFolder.add({ clear: () => overlays.clearTrails() }, 'clear').name('Bahnen löschen');
+
 gui.add(readout, 'status').name('Status').listen().disable();
+gui.add(readout, 'stability').name('Stabilität').listen().disable();
 gui
   .add(
     {
       reset: () => {
         engine.reset();
+        overlays.clearTrails();
         robotStart.set(0, 0, 0);
       },
     },
@@ -187,6 +220,20 @@ renderer.setAnimationLoop(() => {
     (footMarkers[i].material as THREE.MeshBasicMaterial).color.setHex(color);
   });
   readout.status = problems.length === 0 ? 'OK' : problems.join(', ');
+
+  // Fußbahnen, Stützpolygon, Schwerpunkt
+  overlays.updateTrails(engine.feet);
+  const hull = convexHull(groundContacts(engine.feet));
+  const com = centerOfMass(
+    ROBOT,
+    pose,
+    results.map((r) => r.angles),
+  );
+  const margin = stabilityMargin(hull, com);
+  overlays.updateStability(hull, com, margin);
+  readout.stability = Number.isFinite(margin)
+    ? `${margin >= 0 ? 'stabil' : 'KIPPT'} (${margin.toFixed(0)} mm)`
+    : 'KIPPT (< 3 Füße)';
 
   const v = engine.currentVelocity;
   readout.speed = engine.gaitChangePending

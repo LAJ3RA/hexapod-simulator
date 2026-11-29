@@ -23,6 +23,8 @@ export interface RobotConfig {
   mounts: LegMount[];
   body: { thickness: number; outline: { x: number; y: number }[] };
   stance: { footDistance: number; bodyHeight: number };
+    /** Massen in Gramm; Segmentmasse wird in der Segmentmitte angenommen */
+  mass: { body: number; bodyCenterOfMass: Vec3; coxa: number; femur: number; tibia: number };
 }
 
 /** Lage des Körpers in der Welt. Winkel in rad, Reihenfolge Gier → Nick → Roll. */

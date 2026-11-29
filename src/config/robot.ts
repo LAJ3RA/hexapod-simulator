@@ -29,6 +29,17 @@ function loadRobot(): RobotConfig {
       outline: raw.body.outline.map(([x, y]) => ({ x, y })),
     },
     stance: { ...raw.stance },
+     mass: {
+      body: raw.mass.body,
+      bodyCenterOfMass: {
+        x: raw.mass.bodyCenterOfMass[0],
+        y: raw.mass.bodyCenterOfMass[1],
+        z: raw.mass.bodyCenterOfMass[2],
+      },
+      coxa: raw.mass.coxa,
+      femur: raw.mass.femur,
+      tibia: raw.mass.tibia,
+    },
   };
 }
 

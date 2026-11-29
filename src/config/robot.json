@@ -29,5 +29,13 @@
   "stance": {
     "footDistance": 170,
     "bodyHeight": 130
+  },
+  "mass": {
+    "comment": "Schätzwerte in Gramm – mit der Küchenwaage nachwiegen und hier eintragen",
+    "body": 700,
+    "bodyCenterOfMass": [0, 0, 0],
+    "coxa": 25,
+    "femur": 70,
+    "tibia": 40
   }
 }
