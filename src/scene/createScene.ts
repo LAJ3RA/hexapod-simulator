@@ -39,7 +39,7 @@ export function createScene(container: HTMLElement) {
   scene.add(sun);
 
   // Boden-Raster: 1 m × 1 m, 50-mm-Kästchen. GridHelper liegt in XZ → in XY drehen
-  const grid = new THREE.GridHelper(1000, 20, 0x777777, 0x3a3a3a);
+    const grid = new THREE.GridHelper(6000, 120, 0x777777, 0x3a3a3a);
   grid.rotation.x = Math.PI / 2;
   scene.add(grid);
 
