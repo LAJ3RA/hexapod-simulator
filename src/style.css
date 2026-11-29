@@ -11,3 +11,67 @@ body {
   width: 100vw;
   height: 100vh;
 }
+
+
+/* ---------- Bildschirm-Joysticks ---------- */
+.joystick {
+  position: fixed;
+  bottom: 24px;
+  width: 120px;
+  height: 120px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  touch-action: none; /* Browser soll beim Wischen nicht scrollen/zoomen */
+  user-select: none;
+}
+
+.joystick-left {
+  left: 24px;
+}
+
+.joystick-right {
+  right: 24px;
+}
+
+.joystick-knob {
+  position: absolute;
+  left: 35px;
+  top: 35px;
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  background: rgba(59, 130, 246, 0.8);
+  pointer-events: none;
+}
+
+.joystick-label {
+  position: absolute;
+  bottom: -20px;
+  width: 100%;
+  text-align: center;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.6);
+  pointer-events: none;
+}
+
+/* ---------- Hilfetext unten in der Mitte ---------- */
+.help {
+  position: fixed;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.45);
+  color: rgba(255, 255, 255, 0.75);
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+@media (max-width: 700px) {
+  .help {
+    display: none; /* auf dem Handy gibt es keine Tastatur */
+  }
+}

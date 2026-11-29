@@ -5,8 +5,11 @@ import { createScene } from './scene/createScene';
 import { RobotView } from './scene/robotView';
 import { ROBOT } from './config/robot';
 import { solveRobot, type BodyPose } from './kinematics/robot';
-import { GaitEngine, type GaitName } from './kinematics/gait';
-import { degToRad, radToDeg } from './kinematics/math';
+import { GaitEngine, type GaitName, type MotionCommand } from './kinematics/gait';
+import { clamp, degToRad, radToDeg } from './kinematics/math';
+import { KeyboardInput } from './input/keyboard';
+import { GamepadInput } from './input/gamepad';
+import { VirtualJoystick } from './input/joystick';
 
 const app = document.querySelector<HTMLDivElement>('#app');
 if (!app) throw new Error('#app nicht gefunden');
@@ -32,18 +35,26 @@ const footMarkers = engine.feet.map(() => {
 });
 
 // ---------- Bedienung ----------
-// Fahrbefehl −1..1
+// Fahrbefehl aus den Schiebereglern (−1..1); Tastatur, Gamepad und Joystick kommen dazu
 const command = { forward: 0, sideways: 0, turn: 0 };
+const gaitChoice = { gait: engine.gait as GaitName };
 // Zusätzliche Körperhaltung relativ zur laufenden Basis (Grad / mm)
 const posture = { x: 0, y: 0, z: ROBOT.stance.bodyHeight, roll: 0, pitch: 0, yaw: 0 };
-const readout = { status: '', speed: '', angles: ROBOT.mounts.map(() => '') };
+const readout = { status: '', speed: '', gamepad: 'nicht verbunden', angles: ROBOT.mounts.map(() => '') };
 
 const gui = new GUI({ title: ROBOT.name });
 
 const driveFolder = gui.addFolder('Fahren');
-driveFolder
-  .add(engine, 'gait', { Tripod: 'tripod', Ripple: 'ripple', Wave: 'wave' } satisfies Record<string, GaitName>)
-  .name('Gangart');
+const gaitController = driveFolder
+  .add(gaitChoice, 'gait', { Tripod: 'tripod', Ripple: 'ripple', Wave: 'wave' } satisfies Record<string, GaitName>)
+  .name('Gangart')
+  .onChange((g: GaitName) => engine.requestGait(g));
+
+function selectGait(g: GaitName) {
+  gaitChoice.gait = g;
+  gaitController.updateDisplay();
+  engine.requestGait(g);
+}
 driveFolder.add(command, 'forward', -1, 1, 0.05).name('vor / zurück');
 driveFolder.add(command, 'sideways', -1, 1, 0.05).name('links / rechts');
 driveFolder.add(command, 'turn', -1, 1, 0.05).name('drehen');
@@ -59,6 +70,7 @@ driveFolder
   )
   .name('Stopp');
 driveFolder.add(readout, 'speed').name('Tempo').listen().disable();
+driveFolder.add(readout, 'gamepad').name('Gamepad').listen().disable();
 
 const paramFolder = gui.addFolder('Schritt');
 paramFolder.add(engine.params, 'stepLength', 10, 120, 1).name('Schrittweite (mm)');
@@ -93,6 +105,41 @@ ROBOT.mounts.forEach((m, i) => {
 });
 anglesFolder.close();
 
+// ---------- Eingabegeräte ----------
+const keyboard = new KeyboardInput();
+keyboard.onKey = (code) => {
+  if (code === 'Digit1') selectGait('tripod');
+  if (code === 'Digit2') selectGait('ripple');
+  if (code === 'Digit3') selectGait('wave');
+};
+
+const gamepad = new GamepadInput();
+gamepad.onButton = (i) => {
+  if (i === 0) selectGait('tripod'); // A / Kreuz
+  if (i === 2) selectGait('ripple'); // X / Quadrat
+  if (i === 3) selectGait('wave'); // Y / Dreieck
+};
+
+const moveStick = new VirtualJoystick(document.body, 'left', 'fahren');
+const turnStick = new VirtualJoystick(document.body, 'right', 'drehen', true);
+
+const help = document.createElement('div');
+help.className = 'help';
+help.textContent = 'W/A/S/D fahren · Q/E drehen · 1/2/3 Gangart · Maus: Ansicht drehen/zoomen';
+document.body.appendChild(help);
+
+/** Alle Eingaben zusammenzählen und auf −1..1 begrenzen */
+function readCommand(): MotionCommand {
+  const k = keyboard.read();
+  const g = gamepad.read();
+  readout.gamepad = gamepad.connected ? 'verbunden' : 'nicht verbunden';
+  return {
+    forward: clamp(command.forward + k.forward + g.forward + moveStick.y, -1, 1),
+    sideways: clamp(command.sideways + k.sideways + g.sideways - moveStick.x, -1, 1),
+    turn: clamp(command.turn + k.turn + g.turn - turnStick.x, -1, 1),
+  };
+}
+
 // ---------- Hauptschleife ----------
 const clock = new THREE.Clock();
 const robotStart = new THREE.Vector3(); // für die mitlaufende Kamera
@@ -114,7 +161,7 @@ function currentBodyPose(): BodyPose {
 
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05); // große Sprünge vermeiden (z. B. Tab im Hintergrund)
-  engine.update(dt, command);
+  engine.update(dt, readCommand());
 
   const pose = currentBodyPose();
   robot.setPose(pose);
@@ -142,7 +189,9 @@ renderer.setAnimationLoop(() => {
   readout.status = problems.length === 0 ? 'OK' : problems.join(', ');
 
   const v = engine.currentVelocity;
-  readout.speed = `${Math.hypot(v.vx, v.vy).toFixed(0)} mm/s, ${radToDeg(v.omega).toFixed(0)}°/s`;
+  readout.speed = engine.gaitChangePending
+    ? 'Gangwechsel …'
+    : `${Math.hypot(v.vx, v.vy).toFixed(0)} mm/s, ${radToDeg(v.omega).toFixed(0)}°/s`;
 
   // Kamera läuft mit dem Roboter mit
   const now = new THREE.Vector3(engine.base.x, engine.base.y, 0);

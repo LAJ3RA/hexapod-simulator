@@ -30,7 +30,7 @@ describe('Gang-Engine', () => {
   for (const gait of GAIT_NAMES) {
     it(`${gait}: stützende Füße rutschen nicht`, () => {
       const e = new GaitEngine(ROBOT);
-      e.gait = gait;
+      e.requestGait(gait);
       const cmd = { forward: 0.7, sideways: 0.3, turn: 0.4 };
       for (let step = 0; step < 600; step++) {
         const before = e.feet.map((f) => ({ ...f }));
@@ -44,7 +44,7 @@ describe('Gang-Engine', () => {
 
     it(`${gait}: alle Beine bleiben bei voller Fahrt erreichbar`, () => {
       const e = new GaitEngine(ROBOT);
-      e.gait = gait;
+      e.requestGait(gait);
       for (let step = 0; step < 600; step++) {
         e.update(DT, { forward: 1, sideways: 0.5, turn: 0.5 });
         for (const r of solveRobot(ROBOT, bodyPose(e), e.feet)) {
@@ -66,7 +66,7 @@ describe('Gang-Engine', () => {
 
   it('Wave: immer mindestens 5 Füße am Boden', () => {
     const e = new GaitEngine(ROBOT);
-    e.gait = 'wave';
+    e.requestGait('wave');
     for (let step = 0; step < 600; step++) {
       e.update(DT, FORWARD);
       const onGround = e.feet.filter((f) => f.z < 1e-6).length;
@@ -76,7 +76,7 @@ describe('Gang-Engine', () => {
 
   it('nach dem Anhalten kehren alle Füße in die Grundstellung zurück und der Roboter steht still', () => {
     const e = new GaitEngine(ROBOT);
-    e.gait = 'ripple';
+    e.requestGait('ripple');
     for (let i = 0; i < 200; i++) e.update(DT, FORWARD);
     for (let i = 0; i < 300; i++) e.update(DT, STOP);
     const x = e.base.x;
@@ -85,5 +85,29 @@ describe('Gang-Engine', () => {
     expect(e.base.x).toBe(x);
     expect(e.feet).toEqual(feet);
     expect(e.feet.every((f) => f.z === 0)).toBe(true);
+  });
+
+  it('Gangwechsel während der Fahrt: kein Bein springt, danach läuft die neue Gangart', () => {
+    const e = new GaitEngine(ROBOT);
+    for (let i = 0; i < 99; i++) e.update(DT, FORWARD);
+    const prev = e.feet.map((f) => ({ ...f }));
+    e.update(DT, FORWARD);
+    e.requestGait('wave');
+    // Ein Sprung zeigt sich als plötzliche Änderung der Fußgeschwindigkeit:
+    // Weg in diesem Bild minus Weg im Bild davor (waagerecht, in mm).
+    // Normale Schwingbewegungen bleiben unter ~5 mm, ein Sprung liegt bei 15–20 mm.
+    let lastMove = e.feet.map((f, i) => ({ x: f.x - prev[i].x, y: f.y - prev[i].y }));
+    for (let step = 0; step < 300; step++) {
+      const before = e.feet.map((f) => ({ ...f }));
+      e.update(DT, FORWARD);
+      const move = e.feet.map((f, i) => ({ x: f.x - before[i].x, y: f.y - before[i].y }));
+      move.forEach((m, i) => {
+        expect(Math.hypot(m.x - lastMove[i].x, m.y - lastMove[i].y)).toBeLessThan(8);
+      });
+      lastMove = move;
+      for (const r of solveRobot(ROBOT, bodyPose(e), e.feet)) expect(r.reachable).toBe(true);
+    }
+    expect(e.gait).toBe('wave');
+    expect(e.gaitChangePending).toBeNull();
   });
 });

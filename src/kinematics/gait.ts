@@ -53,6 +53,9 @@ export interface BasePose {
   yaw: number;
 }
 
+/** Zeit (s), um von 0 auf Höchstgeschwindigkeit zu beschleunigen */
+const RAMP_TIME = 0.3;
+
 interface LegState {
   swinging: boolean;
   liftOff: Vec3; // Welt-Position beim Abheben
@@ -60,7 +63,6 @@ interface LegState {
 }
 
 export class GaitEngine {
-  gait: GaitName = 'tripod';
   params: GaitParams = { stepLength: 60, stepHeight: 40, cycleTime: 1.0 };
 
   readonly base: BasePose = { x: 0, y: 0, yaw: 0 };
@@ -72,6 +74,8 @@ export class GaitEngine {
   private readonly cfg: RobotConfig;
   private phase = 0;
   private velocity = { vx: 0, vy: 0, omega: 0 };
+  private activeGait: GaitName = 'tripod';
+  private pendingGait: GaitName | null = null;
 
   constructor(cfg: RobotConfig) {
     this.cfg = cfg;
@@ -91,6 +95,38 @@ export class GaitEngine {
     });
   }
 
+  /** Aktuelle Gangart */
+  get gait(): GaitName {
+    return this.activeGait;
+  }
+
+  /** Gangart, auf die gerade gewechselt wird (oder null) */
+  get gaitChangePending(): GaitName | null {
+    return this.pendingGait;
+  }
+
+  /**
+   * Gangart wechseln. Sicher auch während der Fahrt: Es werden keine neuen
+   * Schritte begonnen, laufende Schritte landen, und erst wenn alle Füße am
+   * Boden stehen, wird umgeschaltet.
+   */
+  requestGait(name: GaitName): void {
+    if (name === this.activeGait) {
+      this.pendingGait = null;
+      return;
+    }
+    this.pendingGait = name;
+    this.trySwitchGait();
+  }
+
+  private trySwitchGait(): void {
+    if (this.pendingGait === null || this.legs.some((l) => l.swinging)) return;
+    this.activeGait = this.pendingGait;
+    this.pendingGait = null;
+    // Neue Versätze gelten ab jetzt; kein Bein soll deswegen sofort abheben
+    this.legs.forEach((l, i) => (l.inWindowBefore = this.inSwingWindow(i)));
+  }
+
   isSwinging(i: number): boolean {
     return this.legs[i].swinging;
   }
@@ -102,9 +138,13 @@ export class GaitEngine {
 
   /** Einen Zeitschritt (Sekunden) weiterrechnen. */
   update(dt: number, cmd: MotionCommand): void {
+    this.trySwitchGait();
+    const switching = this.pendingGait !== null;
     const pattern = GAITS[this.gait];
     const stanceTime = (1 - pattern.swingFraction) * this.params.cycleTime;
-    this.velocity = this.commandToVelocity(cmd, stanceTime);
+    // Zielgeschwindigkeit; während eines Gangwechsels kurz anhalten, bis alle Füße stehen
+    const wanted = switching ? { vx: 0, vy: 0, omega: 0 } : this.commandToVelocity(cmd, stanceTime);
+    this.velocity = this.ramp(this.velocity, wanted, dt, stanceTime);
     const { vx, vy, omega } = this.velocity;
     const idle = vx === 0 && vy === 0 && omega === 0;
 
@@ -128,7 +168,7 @@ export class GaitEngine {
       const justEntered = inWindow && !leg.inWindowBefore;
       leg.inWindowBefore = inWindow;
 
-      if (justEntered && !leg.swinging) {
+      if (justEntered && !leg.swinging && !switching) {
         // Im Stand nur dann einen Schritt machen, wenn der Fuß nicht schon richtig steht
         if (!(idle && this.isAtNeutral(i))) {
           leg.swinging = true;
@@ -170,13 +210,42 @@ export class GaitEngine {
   }
 
   /**
+   * Geschwindigkeit sanft an das Ziel heranführen (in RAMP_TIME von 0 auf Vollgas).
+   * Verhindert Sprünge der Aufsetzpunkte, wenn sich der Befehl plötzlich ändert.
+   */
+  private ramp(
+    current: { vx: number; vy: number; omega: number },
+    wanted: { vx: number; vy: number; omega: number },
+    dt: number,
+    stanceTime: number,
+  ) {
+    const { vMax, omegaMax } = this.limits(stanceTime);
+    const step = (from: number, to: number, max: number) => {
+      const maxDelta = (max / RAMP_TIME) * dt;
+      return Math.abs(to - from) <= maxDelta ? to : from + Math.sign(to - from) * maxDelta;
+    };
+    return {
+      vx: step(current.vx, wanted.vx, vMax),
+      vy: step(current.vy, wanted.vy, vMax),
+      omega: step(current.omega, wanted.omega, omegaMax),
+    };
+  }
+
+  /** Höchstgeschwindigkeiten, bei denen ein Fuß pro Stützphase genau stepLength wandert */
+  private limits(stanceTime: number) {
+    const radius = Math.max(...this.neutral.map((p) => Math.hypot(p.x, p.y)));
+    return {
+      vMax: this.params.stepLength / stanceTime,
+      omegaMax: this.params.stepLength / (radius * stanceTime),
+    };
+  }
+
+  /**
    * Begrenzt den Befehl so, dass kein Fuß in einer Stützphase weiter
    * als stepLength wandern muss (auch beim gleichzeitigen Drehen).
    */
   private commandToVelocity(cmd: MotionCommand, stanceTime: number) {
-    const vMax = this.params.stepLength / stanceTime;
-    const radius = Math.max(...this.neutral.map((p) => Math.hypot(p.x, p.y)));
-    const omegaMax = this.params.stepLength / (radius * stanceTime);
+    const { vMax, omegaMax } = this.limits(stanceTime);
 
     let vx = clamp1(cmd.forward) * vMax;
     let vy = clamp1(cmd.sideways) * vMax;
